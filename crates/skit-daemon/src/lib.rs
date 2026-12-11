@@ -42,6 +42,7 @@ pub fn build_router(state: AppState) -> Router {
             get(ui::import_repo_form).post(ui::import_repo_from_form),
         )
         .route("/ui/{owner}/{name}", get(ui::repo_overview))
+        .route("/ui/{owner}/{name}/flush", post(ui::flush_repo_from_form))
         .route("/ui/{owner}/{name}/doc/{*path}", get(ui::repo_markdown_doc))
         .route("/auth/google/login", get(api::google_oidc_login))
         .route("/auth/google/callback", get(api::google_oidc_callback))
@@ -55,7 +56,10 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/api/v1/repos", get(api::list_repos).post(api::create_repo))
         .route("/api/v1/repos/import", post(api::import_repo))
-        .route("/api/v1/repos/{owner}/{name}", get(api::get_repo))
+        .route(
+            "/api/v1/repos/{owner}/{name}",
+            get(api::get_repo).delete(api::delete_repo),
+        )
         .route(
             "/api/v1/repos/{owner}/{name}/petri",
             get(api::list_petri).post(api::create_petri),

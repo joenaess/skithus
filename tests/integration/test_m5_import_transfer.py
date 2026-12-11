@@ -182,3 +182,91 @@ def test_import_from_https_url_ui_and_local_git_directory(tmp_path: Path) -> Non
         jv_refs = [pair[0] for pair in jovoice_info["refs"]]
         assert "refs/heads/main" in jv_refs
         assert "refs/tags/v0.9.0" in jv_refs
+
+        # 5. Guarded repository deletion via CLI (`skit flush --repo`) and UI (`/ui/.../flush`)
+        # Refuses without --force or --dry-run
+        unforced = subprocess.run(
+            [
+                str(skit),
+                "flush",
+                "--repo",
+                "jonas/jovoice",
+                "--server",
+                target_url,
+                "--token",
+                tgt_token,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert unforced.returncode != 0
+        assert "--force" in unforced.stderr
+
+        # Dry-run previews safely without deleting
+        dry_repo = subprocess.run(
+            [
+                str(skit),
+                "flush",
+                "--repo",
+                "jonas/jovoice",
+                "--dry-run",
+                "--server",
+                target_url,
+                "--token",
+                tgt_token,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert dry_repo.returncode == 0, dry_repo.stderr
+        assert json.loads(dry_repo.stdout)["modified"] is False
+        assert (tmp_path / "target-data/repos/jonas/jovoice.git").is_dir()
+
+        # Force deletes both DB record and bare Git directory
+        forced_repo = subprocess.run(
+            [
+                str(skit),
+                "flush",
+                "--repo",
+                "jonas/jovoice",
+                "--force",
+                "--server",
+                target_url,
+                "--token",
+                tgt_token,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert forced_repo.returncode == 0, forced_repo.stderr
+        assert json.loads(forced_repo.stdout)["modified"] is True
+        assert not (tmp_path / "target-data/repos/jonas/jovoice.git").exists()
+        missing = httpx.get(
+            f"{target_url}/api/v1/repos/jonas/jovoice",
+            headers={"Authorization": f"Bearer {tgt_token}"},
+            timeout=5.0,
+        )
+        assert missing.status_code == 404
+
+        # Browser Danger Zone form rejects mismatched confirmation name, accepts exact match
+        bad_confirm = httpx.post(
+            f"{target_url}/ui/jonas/ui-imported/flush",
+            data={"confirm_name": "wrong-name", "token": tgt_token},
+            follow_redirects=False,
+            timeout=5.0,
+        )
+        assert bad_confirm.status_code == 400
+        assert (tmp_path / "target-data/repos/jonas/ui-imported.git").is_dir()
+
+        good_confirm = httpx.post(
+            f"{target_url}/ui/jonas/ui-imported/flush",
+            data={"confirm_name": "ui-imported", "token": tgt_token},
+            follow_redirects=False,
+            timeout=5.0,
+        )
+        assert good_confirm.status_code == 303
+        assert good_confirm.headers["location"] == "/"
+        assert not (tmp_path / "target-data/repos/jonas/ui-imported.git").exists()

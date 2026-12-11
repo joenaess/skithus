@@ -9,6 +9,7 @@ use crate::git::validate_slug;
 pub enum FlushTarget {
     Petri { slug: String },
     Nudge { number: i64 },
+    Repo { owner: String, name: String },
     StaleWorkdir { label: String },
 }
 
@@ -27,6 +28,11 @@ impl FlushTarget {
                     });
                 }
                 Ok(format!("nudge suggestion 'refs/nudges/{number}'"))
+            }
+            Self::Repo { owner, name } => {
+                validate_slug(owner)?;
+                validate_slug(name)?;
+                Ok(format!("repository '{owner}/{name}'"))
             }
             Self::StaleWorkdir { label } => {
                 validate_slug(label)?;
@@ -151,5 +157,33 @@ mod tests {
             force: true,
         };
         assert!(evaluate_flush_guard(&req).is_err());
+    }
+
+    #[test]
+    fn guards_repository_flush_target() {
+        let unforced = FlushRequest {
+            target: Some(FlushTarget::Repo {
+                owner: "bunte44".to_string(),
+                name: "test2".to_string(),
+            }),
+            dry_run: false,
+            force: false,
+        };
+        assert!(evaluate_flush_guard(&unforced).is_err());
+
+        let forced = FlushRequest {
+            target: Some(FlushTarget::Repo {
+                owner: "bunte44".to_string(),
+                name: "test2".to_string(),
+            }),
+            dry_run: false,
+            force: true,
+        };
+        assert_eq!(
+            evaluate_flush_guard(&forced).expect("forced repo flush"),
+            FlushDecision::Proceed {
+                target_description: "repository 'bunte44/test2'".to_string(),
+            }
+        );
     }
 }

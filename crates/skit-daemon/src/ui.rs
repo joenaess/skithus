@@ -7,7 +7,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use pulldown_cmark::{Options, Parser, html};
 use serde::Deserialize;
-use skit_core::models::RepoVisibility;
+use skit_core::models::{RepoVisibility, UserRole};
 use skit_core::traits::auth::{AuthOutcome, AuthRequest};
 use skit_core::{
     BareRepo, DEFAULT_LICENSE_SPDX, RepoStack, ScaffoldOptions, audit_bare_repo,
@@ -522,7 +522,17 @@ pub async fn repo_overview(
          <h2>Petri Dishes</h2>{petri_list}\
          <h2>Nudges</h2>{nudge_list}\
          <h2>Docs &amp; Agent Skills</h2>{md_links}\
-         <hr/><article>{readme_html}</article>",
+         <hr/><article>{readme_html}</article>\
+         <hr/>\
+         <details><summary><strong>Danger Zone — Flush this repository</strong></summary>\
+           <p class=\"muted\">Permanently removes <code>{o}/{n}</code> from SkitHus (DB + bare Git repo). Type <code>{n}</code> to confirm.</p>\
+           <form method=\"post\" action=\"/ui/{o}/{n}/flush\" class=\"stack\">\
+             <label>Confirm repo name<br/>\
+               <input name=\"confirm_name\" required placeholder=\"{n}\"/>\
+             </label>\
+             <button type=\"submit\" class=\"btn-danger\">Flush repository</button>\
+           </form>\
+         </details>",
         o = escape_html(&owner),
         n = escape_html(&name),
         desc = escape_html(&repo.description),
@@ -533,6 +543,76 @@ pub async fn repo_overview(
         &format!("{owner}/{name} — SkitHus"),
         &body,
     )))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FlushRepoForm {
+    pub confirm_name: String,
+    pub token: Option<String>,
+}
+
+pub async fn flush_repo_from_form(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((owner, name)): Path<(String, String)>,
+    Form(form): Form<FlushRepoForm>,
+) -> Result<Response, ApiError> {
+    let subject = if let Some(tok) = form
+        .token
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        match state
+            .auth
+            .authenticate(&AuthRequest::BearerToken {
+                token: tok.to_string(),
+            })
+            .await?
+        {
+            AuthOutcome::Authenticated(s) => s,
+            AuthOutcome::Denied { reason } => return Err(ApiError::unauthorized(reason)),
+        }
+    } else {
+        state.authenticate_headers(&headers).await?
+    };
+
+    if form.confirm_name.trim() != name {
+        return Err(ApiError::bad_request(format!(
+            "confirmation mismatch: type '{name}' exactly to flush this repository"
+        )));
+    }
+
+    let repo = {
+        let store = state
+            .store
+            .lock()
+            .map_err(|_| ApiError::internal("store lock poisoned"))?;
+        store
+            .get_repository_by_owner_and_name(&owner, &name)?
+            .ok_or_else(|| ApiError::not_found(format!("repo '{owner}/{name}' not found")))?
+    };
+
+    if subject.user_id != repo.owner_id && subject.role != UserRole::Admin {
+        return Err(ApiError::forbidden(
+            "only the repository owner or an admin can flush a repository",
+        ));
+    }
+
+    {
+        let store = state
+            .store
+            .lock()
+            .map_err(|_| ApiError::internal("store lock poisoned"))?;
+        store.delete_repository(repo.id)?;
+    }
+    let bare_path = state.bare_repo_path(&owner, &name);
+    if bare_path.exists() {
+        std::fs::remove_dir_all(&bare_path)
+            .map_err(|e| ApiError::internal(format!("failed removing bare repo: {e}")))?;
+    }
+
+    Ok(Redirect::to("/").into_response())
 }
 
 pub async fn repo_markdown_doc(
@@ -621,6 +701,8 @@ fn page_shell(title: &str, body: &str) -> String {
          .btn:hover{{background:#333}}\
          .btn-outline{{display:inline-block;padding:.4rem .8rem;border:1.5px solid #111;background:#fff;color:#111;text-decoration:none;font:inherit}}\
          .btn-outline:hover{{background:#f4f4f5}}\
+         .btn-danger{{display:inline-block;padding:.4rem .8rem;border:1.5px solid #b91c1c;background:#b91c1c;color:#fff;font:inherit;cursor:pointer}}\
+         .btn-danger:hover{{background:#991b1b}}\
          .stack{{display:flex;flex-direction:column;gap:.8rem;max-width:30rem}}\
          input,select{{width:100%;padding:.45rem;border:1px solid #999;font:inherit;box-sizing:border-box}}\
          table{{width:100%;border-collapse:collapse}}th,td{{text-align:left;padding:.45rem;border-bottom:1px solid #ddd}}\

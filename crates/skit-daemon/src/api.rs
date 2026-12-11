@@ -398,6 +398,78 @@ pub async fn get_repo(
 }
 
 #[derive(Debug, Deserialize)]
+pub struct DeleteRepoQuery {
+    #[serde(default)]
+    pub dry_run: bool,
+    #[serde(default)]
+    pub force: bool,
+}
+
+pub async fn delete_repo(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((owner, name)): Path<(String, String)>,
+    Query(query): Query<DeleteRepoQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let subject = state.authenticate_headers(&headers).await?;
+    let decision = evaluate_flush_guard(&FlushRequest {
+        target: Some(FlushTarget::Repo {
+            owner: owner.clone(),
+            name: name.clone(),
+        }),
+        dry_run: query.dry_run,
+        force: query.force,
+    })?;
+
+    let repo = {
+        let store = state
+            .store
+            .lock()
+            .map_err(|_| ApiError::internal("store lock poisoned"))?;
+        store
+            .get_repository_by_owner_and_name(&owner, &name)?
+            .ok_or_else(|| ApiError::not_found(format!("repo '{owner}/{name}' not found")))?
+    };
+
+    if subject.user_id != repo.owner_id && subject.role != UserRole::Admin {
+        return Err(ApiError::forbidden(
+            "only the repository owner or an admin can flush a repository",
+        ));
+    }
+
+    match decision {
+        FlushDecision::DryRunPreview { target_description } => Ok(Json(json!({
+            "mode": "dry_run",
+            "would_flush": target_description,
+            "modified": false
+        }))),
+        FlushDecision::Proceed { target_description } => {
+            {
+                let store = state
+                    .store
+                    .lock()
+                    .map_err(|_| ApiError::internal("store lock poisoned"))?;
+                store.delete_repository(repo.id)?;
+            }
+            let bare_path = state.bare_repo_path(&owner, &name);
+            if bare_path.exists() {
+                std::fs::remove_dir_all(&bare_path).map_err(|e| {
+                    ApiError::internal(format!(
+                        "removed DB record, but failed removing bare repo {}: {e}",
+                        bare_path.display()
+                    ))
+                })?;
+            }
+            Ok(Json(json!({
+                "mode": "flushed",
+                "flushed": target_description,
+                "modified": true
+            })))
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
 pub struct CreatePetriRequest {
     pub slug: String,
     pub title: String,

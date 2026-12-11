@@ -345,6 +345,13 @@ impl Store {
         Ok(repos)
     }
 
+    pub fn delete_repository(&self, repo_id: i64) -> Result<bool> {
+        let deleted = self
+            .conn
+            .execute("DELETE FROM repositories WHERE id = ?1", params![repo_id])?;
+        Ok(deleted > 0)
+    }
+
     pub fn create_experiment(
         &self,
         repo_id: i64,

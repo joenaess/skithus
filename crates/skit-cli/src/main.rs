@@ -620,11 +620,22 @@ async fn handle_nudge(action: NudgeAction) -> Result<()> {
 }
 
 async fn handle_flush(args: FlushArgs) -> Result<()> {
+    let is_repo_only = args.petri.is_none() && args.nudge.is_none() && args.repo.is_some();
+
     let target = if let Some(slug) = args.petri.clone() {
         Some(FlushTarget::Petri { slug })
+    } else if let Some(number) = args.nudge {
+        Some(FlushTarget::Nudge { number })
+    } else if let Some(repo_slug) = args.repo.as_deref() {
+        let (owner, name) = split_repo(repo_slug)?;
+        Some(FlushTarget::Repo {
+            owner: owner.to_string(),
+            name: name.to_string(),
+        })
     } else {
-        args.nudge.map(|number| FlushTarget::Nudge { number })
+        None
     };
+
     let decision = evaluate_flush_guard(&FlushRequest {
         target,
         dry_run: args.dry_run,
@@ -639,21 +650,31 @@ async fn handle_flush(args: FlushArgs) -> Result<()> {
             .repo
             .context("--repo owner/name is required with --server")?;
         let (owner, name) = split_repo(&repo_slug)?;
-        let url = format!(
-            "{}/api/v1/repos/{owner}/{name}/flush",
-            server_url.trim_end_matches('/')
-        );
-        let resp = post_json(
-            &url,
-            &tok,
-            &json!({
-                "petri": args.petri,
-                "nudge": args.nudge,
-                "dry_run": args.dry_run,
-                "force": args.force
-            }),
-        )
-        .await?;
+        let resp = if is_repo_only {
+            let url = format!(
+                "{}/api/v1/repos/{owner}/{name}?dry_run={}&force={}",
+                server_url.trim_end_matches('/'),
+                args.dry_run,
+                args.force
+            );
+            delete_json(&url, &tok).await?
+        } else {
+            let url = format!(
+                "{}/api/v1/repos/{owner}/{name}/flush",
+                server_url.trim_end_matches('/')
+            );
+            post_json(
+                &url,
+                &tok,
+                &json!({
+                    "petri": args.petri,
+                    "nudge": args.nudge,
+                    "dry_run": args.dry_run,
+                    "force": args.force
+                }),
+            )
+            .await?
+        };
         println!("{}", serde_json::to_string_pretty(&resp)?);
         return Ok(());
     }
@@ -990,6 +1011,22 @@ async fn get_json(url: &str, token: &str) -> Result<Value> {
     let val: Value = resp.json().await.unwrap_or_else(|_| json!({}));
     if !status.is_success() {
         bail!("HTTP {status} from GET {url}: {val}");
+    }
+    Ok(val)
+}
+
+async fn delete_json(url: &str, token: &str) -> Result<Value> {
+    let client = reqwest::Client::new();
+    let resp = client
+        .delete(url)
+        .bearer_auth(token)
+        .send()
+        .await
+        .with_context(|| format!("DELETE {url} failed"))?;
+    let status = resp.status();
+    let val: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+    if !status.is_success() {
+        bail!("HTTP {status} from DELETE {url}: {val}");
     }
     Ok(val)
 }

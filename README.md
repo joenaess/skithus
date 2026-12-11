@@ -27,7 +27,7 @@ My personal hosted instance is **invite-only** (protected by Google OAuth allowl
 
 ```bash
 # Replace x86_64 with aarch64 on ARM64 machines (e.g. Raspberry Pi / GB10 / AWS Graviton)
-VER=v0.1.2
+VER=v0.1.3
 ARCH=x86_64-unknown-linux-gnu
 curl -fsSLO "https://github.com/joenaess/skithus/releases/download/${VER}/skithus-${VER}-${ARCH}.tar.gz"
 curl -fsSLO "https://github.com/joenaess/skithus/releases/download/${VER}/skithus-${VER}-${ARCH}.tar.gz.sha256"
@@ -149,6 +149,7 @@ skit bajs-check --repo alice/my-first-repo
 skit petri create --repo alice/my-first-repo --slug exp-1 --title "First check"
 skit petri run --repo alice/my-first-repo --slug exp-1 -- /bin/sh -c "head -n 1 AGENTS.md"
 skit flush --petri exp-1 --dry-run --repo alice/my-first-repo
+skit flush --repo alice/my-first-repo --dry-run   # preview repo deletion (pass --force to execute)
 skit septiktank snapshot
 ```
 
