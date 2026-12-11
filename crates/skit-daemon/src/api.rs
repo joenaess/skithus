@@ -12,9 +12,9 @@ use skit_core::traits::harness::{HarnessLimits, HarnessRequest};
 use skit_core::{
     BareRepo, DEFAULT_LICENSE_SPDX, FlushDecision, FlushRequest, FlushTarget, LocalDirBackupTarget,
     RcloneBackupTarget, RepoStack, RsyncBackupTarget, ScaffoldOptions, audit_bare_repo,
-    create_atomic_snapshot, derive_username_from_email, evaluate_flush_guard, generate_secret,
-    hash_password, hash_secret, nudge_ref_name, petri_ref_name, render_repo_scaffold, run_plunger,
-    validate_slug,
+    create_atomic_snapshot, derive_repo_name_from_url, derive_username_from_email,
+    evaluate_flush_guard, generate_secret, hash_password, hash_secret, nudge_ref_name,
+    petri_ref_name, render_repo_scaffold, run_plunger, validate_import_url, validate_slug,
 };
 use tempfile::TempDir;
 
@@ -246,6 +246,94 @@ pub async fn create_repo(
             "scaffold_files_count": scaffold_files_count,
             "initial_commit_oid": initial_commit_oid,
             "clone_path": format!("/{}/{}.git", subject.username, req.name)
+        })),
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ImportRepoRequest {
+    pub source_url: String,
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub visibility: Option<RepoVisibility>,
+    pub source_token: Option<String>,
+}
+
+pub async fn import_repo(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<ImportRepoRequest>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let subject = state.authenticate_headers(&headers).await?;
+    validate_import_url(&req.source_url)?;
+
+    let repo_name = match req.name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(custom) => {
+            validate_slug(custom)?;
+            custom.to_string()
+        }
+        None => derive_repo_name_from_url(&req.source_url)?,
+    };
+
+    let bare_path = state.bare_repo_path(&subject.username, &repo_name);
+    if bare_path.exists() {
+        return Err(ApiError::conflict(format!(
+            "repository '{}/{repo_name}' already exists",
+            subject.username
+        )));
+    }
+
+    let src_url = req.source_url.clone();
+    let src_tok = req.source_token.clone();
+    let bare_path_bg = bare_path.clone();
+    let (bare, default_branch) = tokio::task::spawn_blocking(move || {
+        BareRepo::import_from_url(&bare_path_bg, &src_url, src_tok.as_deref())
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("import worker panicked: {e}")))??;
+
+    let refs_count = bare.list_refs(None)?.len();
+    let default_ref = format!("refs/heads/{default_branch}");
+    let detected_spdx = bare
+        .resolve_ref(&default_ref)?
+        .and_then(|_| audit_bare_repo(&bare, &default_ref, None).ok())
+        .and_then(|r| r.detected_license_spdx);
+
+    let description = req
+        .description
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map_or_else(
+            || format!("Imported from {}", req.source_url),
+            str::to_string,
+        );
+    let visibility = req.visibility.unwrap_or(RepoVisibility::Tailnet);
+
+    let repo = {
+        let store = state
+            .store
+            .lock()
+            .map_err(|_| ApiError::internal("store lock poisoned"))?;
+        store.create_repository(
+            subject.user_id,
+            &repo_name,
+            &description,
+            &default_branch,
+            visibility,
+            detected_spdx.as_deref(),
+        )?
+    };
+
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({
+            "owner": subject.username,
+            "repository": repo,
+            "imported_from": req.source_url,
+            "default_branch": default_branch,
+            "refs_count": refs_count,
+            "clone_path": format!("/{}/{repo_name}.git", subject.username)
         })),
     ))
 }

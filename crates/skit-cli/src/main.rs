@@ -12,8 +12,8 @@ use skit_core::traits::harness::{
 };
 use skit_core::{
     DEFAULT_LICENSE_SPDX, FlushDecision, FlushRequest, FlushTarget, KubernetesRunnerConfig,
-    RepoStack, ScaffoldOptions, audit_local_dir, evaluate_flush_guard, init_local_repo_with_files,
-    render_repo_scaffold, restore_atomic_snapshot,
+    RepoStack, ScaffoldOptions, audit_local_dir, derive_repo_name_from_url, evaluate_flush_guard,
+    init_local_repo_with_files, render_repo_scaffold, restore_atomic_snapshot,
 };
 
 #[derive(Debug, Parser)]
@@ -83,6 +83,42 @@ struct InitArgs {
 }
 
 #[derive(Debug, Args)]
+struct ImportArgs {
+    /// GitHub / Git HTTPS URL (e.g. `<https://github.com/owner/repo>`) OR path to a local Git repo (e.g. `.` or `~/Projects/my-app`)
+    source: String,
+
+    /// Optional repo slug on `SkitHus` (derived from URL or directory name if omitted)
+    #[arg(long)]
+    name: Option<String>,
+
+    /// Optional repository description
+    #[arg(long)]
+    description: Option<String>,
+
+    /// Optional GitHub PAT for importing private GitHub repos (never stored on server)
+    #[arg(long, env = "GITHUB_TOKEN")]
+    github_token: Option<String>,
+
+    /// Remote name to add when transferring a local repo directory (keeps your existing `origin`)
+    #[arg(long, default_value = "skithus")]
+    remote: String,
+
+    /// Local directory to clone into when importing from a URL (defaults to `./<name>`)
+    #[arg(long)]
+    dir: Option<PathBuf>,
+
+    /// Skip automatic local `git clone` after importing from a URL
+    #[arg(long, default_value_t = false)]
+    no_clone: bool,
+
+    #[arg(long, env = "SKITHUS_SERVER")]
+    server: String,
+
+    #[arg(long, env = "SKITHUS_TOKEN")]
+    token: String,
+}
+
+#[derive(Debug, Args)]
 struct FlushArgs {
     /// Flush a specific petri experiment slug
     #[arg(long, conflicts_with = "nudge")]
@@ -140,6 +176,9 @@ struct K8sPreviewArgs {
 enum Commands {
     /// Start a new repo with standard defaults (or --blank / -i step-by-step)
     Init(InitArgs),
+
+    /// Import a repo from GitHub (HTTPS URL) OR transfer an existing local Git folder to `SkitHus`
+    Import(ImportArgs),
 
     /// Manage and run petri experiments
     Petri {
@@ -305,6 +344,7 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
         Commands::Init(args) => handle_init(args).await,
+        Commands::Import(args) => handle_import(args).await,
         Commands::Petri { action } => handle_petri(action).await,
         Commands::Nudge { action } => handle_nudge(action).await,
         Commands::Weld {
@@ -719,6 +759,147 @@ fn handle_k8s_preview(args: K8sPreviewArgs) -> Result<()> {
         "network_policy": policy
     });
     println!("{}", serde_json::to_string_pretty(&output)?);
+    Ok(())
+}
+
+async fn handle_import(args: ImportArgs) -> Result<()> {
+    if args.source.starts_with("https://") || args.source.starts_with("http://") {
+        import_from_url_cli(args).await
+    } else {
+        transfer_local_dir_cli(args).await
+    }
+}
+
+async fn import_from_url_cli(args: ImportArgs) -> Result<()> {
+    let base_url = args.server.trim_end_matches('/');
+    let url = format!("{base_url}/api/v1/repos/import");
+    let payload = json!({
+        "source_url": args.source,
+        "name": args.name,
+        "description": args.description,
+        "source_token": args.github_token
+    });
+    let mut resp = post_json(&url, &args.token, &payload).await?;
+    if !args.no_clone {
+        let repo_name = resp["repository"]["name"].as_str().map_or_else(
+            || derive_repo_name_from_url(&args.source).unwrap_or_else(|_| "repo".to_string()),
+            str::to_string,
+        );
+        let target_dir = args.dir.unwrap_or_else(|| PathBuf::from(&repo_name));
+        auto_clone_remote_repo(
+            base_url,
+            &args.token,
+            "user",
+            &repo_name,
+            &target_dir,
+            &mut resp,
+        )?;
+    }
+    println!("{}", serde_json::to_string_pretty(&resp)?);
+    Ok(())
+}
+
+async fn transfer_local_dir_cli(args: ImportArgs) -> Result<()> {
+    let base_url = args.server.trim_end_matches('/');
+    let local_path = PathBuf::from(&args.source);
+    let canonical = local_path
+        .canonicalize()
+        .with_context(|| format!("local path '{}' does not exist", args.source))?;
+    if !canonical.join(".git").exists() {
+        bail!(
+            "'{}' is not a Git repository (no .git directory found). Pass an https:// GitHub URL or a local Git folder.",
+            canonical.display()
+        );
+    }
+
+    let derived_name = canonical.file_name().and_then(|n| n.to_str()).map_or_else(
+        || "imported-repo".to_string(),
+        |s| derive_repo_name_from_url(s).unwrap_or_else(|_| "imported-repo".to_string()),
+    );
+    let repo_name = args.name.unwrap_or(derived_name);
+
+    let branch_out = Command::new("git")
+        .current_dir(&canonical)
+        .args(["symbolic-ref", "--short", "HEAD"])
+        .output()?;
+    let default_branch = if branch_out.status.success() {
+        let raw = String::from_utf8_lossy(&branch_out.stdout)
+            .trim()
+            .to_string();
+        if raw.is_empty() {
+            "main".to_string()
+        } else {
+            raw
+        }
+    } else {
+        "main".to_string()
+    };
+
+    let create_url = format!("{base_url}/api/v1/repos");
+    let mut created = post_json(
+        &create_url,
+        &args.token,
+        &json!({
+            "name": repo_name,
+            "description": args.description.unwrap_or_else(|| format!("Transferred from {}", canonical.display())),
+            "default_branch": default_branch,
+            "seed_scaffold": false
+        }),
+    )
+    .await?;
+
+    let owner = created["owner"].as_str().unwrap_or("user").to_string();
+    let clone_path = created["clone_path"].as_str().unwrap_or("").to_string();
+    let push_url = build_authed_clone_url(base_url, &owner, &args.token, &clone_path)?;
+
+    let has_remote = Command::new("git")
+        .current_dir(&canonical)
+        .args(["remote", "get-url", &args.remote])
+        .output()?
+        .status
+        .success();
+    let remote_args = if has_remote {
+        ["remote", "set-url", &args.remote, &push_url]
+    } else {
+        ["remote", "add", &args.remote, &push_url]
+    };
+    if !Command::new("git")
+        .current_dir(&canonical)
+        .args(remote_args)
+        .status()?
+        .success()
+    {
+        bail!("failed to configure git remote '{}'", args.remote);
+    }
+
+    for push_flag in ["--all", "--tags"] {
+        let ok = Command::new("git")
+            .current_dir(&canonical)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .args(["push", &args.remote, push_flag])
+            .status()?
+            .success();
+        if !ok {
+            bail!("git push {} {push_flag} failed", args.remote);
+        }
+    }
+
+    if let Some(obj) = created.as_object_mut() {
+        obj.insert(
+            "transferred_from".to_string(),
+            Value::String(canonical.display().to_string()),
+        );
+        obj.insert(
+            "remote_added".to_string(),
+            Value::String(args.remote.clone()),
+        );
+    }
+    eprintln!(
+        "Transferred {} to {owner}/{repo_name} (remote '{}' added, all branches & tags pushed)",
+        canonical.display(),
+        args.remote
+    );
+    println!("{}", serde_json::to_string_pretty(&created)?);
     Ok(())
 }
 

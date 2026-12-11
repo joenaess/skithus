@@ -335,6 +335,143 @@ impl BareRepo {
         }
         Ok(oid)
     }
+
+    /// Import an external Git repository (e.g. GitHub `https://...`) into a brand-new bare repo.
+    ///
+    /// Copies all `refs/heads/*` and `refs/tags/*`, detects the upstream default branch, and
+    /// never persists `source_token` or upstream URLs in the bare repo's `config`.
+    pub fn import_from_url(
+        dest_bare_path: &Path,
+        source_url: &str,
+        source_token: Option<&str>,
+    ) -> Result<(Self, String)> {
+        validate_import_url(source_url)?;
+        if dest_bare_path.exists() {
+            return Err(SkitError::Git(format!(
+                "refusing to import over existing path: {}",
+                dest_bare_path.display()
+            )));
+        }
+        if let Some(parent) = dest_bare_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+
+        let clone_url = match source_token.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(tok) => inject_http_token(source_url, tok)?,
+            None => source_url.to_string(),
+        };
+
+        let output = Command::new("git")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .args(["clone", "--bare", &clone_url, path_str(dest_bare_path)?])
+            .output()?;
+        if !output.status.success() {
+            let _ = std::fs::remove_dir_all(dest_bare_path);
+            // Redact token from any git stderr message before returning
+            let mut stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            if let Some(tok) = source_token
+                && !tok.is_empty()
+            {
+                stderr = stderr.replace(tok, "***");
+            }
+            return Err(SkitError::Git(format!("git clone --bare failed: {stderr}")));
+        }
+
+        // Remove the temporary upstream `origin` remote so credentials are never stored on disk.
+        let _ = Command::new("git")
+            .arg("--git-dir")
+            .arg(dest_bare_path)
+            .args(["remote", "remove", "origin"])
+            .output();
+
+        // Enable Smart HTTP push on the newly imported bare repo.
+        run_git(
+            Some(dest_bare_path),
+            &["config", "http.receivepack", "true"],
+        )?;
+
+        // Detect default branch from HEAD (fallback to "main").
+        let head_out = Command::new("git")
+            .arg("--git-dir")
+            .arg(dest_bare_path)
+            .args(["symbolic-ref", "--short", "HEAD"])
+            .output()?;
+        let default_branch = if head_out.status.success() {
+            let raw = String::from_utf8_lossy(&head_out.stdout).trim().to_string();
+            if validate_slug(&raw).is_ok() {
+                raw
+            } else {
+                "main".to_string()
+            }
+        } else {
+            "main".to_string()
+        };
+
+        Ok((
+            Self {
+                path: dest_bare_path.to_path_buf(),
+            },
+            default_branch,
+        ))
+    }
+}
+
+/// Strictly allow only `http://` and `https://` import URLs (blocks `file://`, `ext::`, `ssh://`).
+pub fn validate_import_url(url: &str) -> Result<()> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
+        return Err(SkitError::InvalidIdentifier {
+            value: url.to_string(),
+            reason: "import URL must not be empty or contain whitespace".to_string(),
+        });
+    }
+    let has_http = trimmed.starts_with("https://") || trimmed.starts_with("http://");
+    if !has_http {
+        return Err(SkitError::InvalidIdentifier {
+            value: url.to_string(),
+            reason: "only https:// or http:// Git URLs are allowed for server-side import"
+                .to_string(),
+        });
+    }
+    Ok(())
+}
+
+/// Derive a clean `SkitHus` repository slug from an upstream Git URL (e.g. GitHub URL).
+pub fn derive_repo_name_from_url(url: &str) -> Result<String> {
+    let trimmed = url.trim().trim_end_matches('/');
+    let last = trimmed.rsplit('/').next().unwrap_or("");
+    let stem = last.strip_suffix(".git").unwrap_or(last);
+    let mut slug = String::new();
+    let mut prev_dash = false;
+    for ch in stem.chars() {
+        let lower = ch.to_ascii_lowercase();
+        if lower.is_ascii_lowercase() || lower.is_ascii_digit() || lower == '_' {
+            slug.push(lower);
+            prev_dash = false;
+        } else if !prev_dash && !slug.is_empty() {
+            slug.push('-');
+            prev_dash = true;
+        }
+        if slug.len() >= 64 {
+            break;
+        }
+    }
+    while slug.ends_with('-') {
+        slug.pop();
+    }
+    validate_slug(&slug)?;
+    Ok(slug)
+}
+
+fn inject_http_token(url: &str, token: &str) -> Result<String> {
+    let Some((scheme, rest)) = url.trim().split_once("://") else {
+        return Err(SkitError::InvalidIdentifier {
+            value: url.to_string(),
+            reason: "malformed URL".to_string(),
+        });
+    };
+    let clean_rest = rest.rsplit_once('@').map_or(rest, |(_, host)| host);
+    Ok(format!("{scheme}://x-access-token:{token}@{clean_rest}"))
 }
 
 /// Write a map of relative paths to disk safely (rejecting path traversal).
@@ -639,5 +776,24 @@ mod tests {
             .expect("read notes")
             .expect("notes welded");
         assert_eq!(notes, "# Welded!\n");
+    }
+
+    #[test]
+    fn validates_import_urls_and_derives_clean_repo_slugs() {
+        assert!(validate_import_url("https://github.com/joenaess/skithus.git").is_ok());
+        assert!(validate_import_url("http://127.0.0.1:8080/a/b.git").is_ok());
+        assert!(validate_import_url("file:///etc/passwd").is_err());
+        assert!(validate_import_url("ssh://git@github.com/a/b.git").is_err());
+        assert!(validate_import_url("ext::sh -c id").is_err());
+
+        assert_eq!(
+            derive_repo_name_from_url("https://github.com/joenaess/My.Cool_Repo.git")
+                .expect("slug"),
+            "my-cool_repo"
+        );
+        assert_eq!(
+            derive_repo_name_from_url("https://github.com/joenaess/skithus/").expect("slug"),
+            "skithus"
+        );
     }
 }

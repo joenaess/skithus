@@ -25,8 +25,8 @@ pub use config::{
 pub use db::Store;
 pub use error::{Result, SkitError};
 pub use git::{
-    BareRepo, branch_ref_name, init_local_repo_with_files, nudge_ref_name, petri_ref_name,
-    validate_slug,
+    BareRepo, branch_ref_name, derive_repo_name_from_url, init_local_repo_with_files,
+    nudge_ref_name, petri_ref_name, validate_import_url, validate_slug,
 };
 pub use license::{
     FindingSeverity, LicenseAuditReport, LicenseFinding, audit_bare_repo, audit_local_dir,

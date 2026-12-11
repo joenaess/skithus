@@ -23,7 +23,7 @@ My personal hosted instance is **invite-only** (protected by Google OAuth allowl
 
 ```bash
 # Replace x86_64 with aarch64 on ARM64 machines (e.g. Raspberry Pi / GB10 / AWS Graviton)
-VER=v0.1.1
+VER=v0.1.2
 ARCH=x86_64-unknown-linux-gnu
 curl -fsSLO "https://github.com/joenaess/skithus/releases/download/${VER}/skithus-${VER}-${ARCH}.tar.gz"
 curl -fsSLO "https://github.com/joenaess/skithus/releases/download/${VER}/skithus-${VER}-${ARCH}.tar.gz.sha256"
@@ -53,6 +53,24 @@ skit init my-lab --stack python-rust     # Hybrid Python + Rust (pixi + uv + car
 skit init my-app --blank                 # Empty Git repo
 skit init my-app -i                      # 4-step interactive setup
 skit bajs-check --path ./my-project      # License & provenance audit
+```
+
+---
+
+### Import or Transfer Existing GitHub / Local Repos
+
+Bring existing repositories into SkitHus with full branches and tags in one command (or click **Import GitHub** at `/ui/import` in the web UI):
+
+```bash
+# 1. Import directly from a public GitHub URL (auto-clones into ./<repo>)
+skit import https://github.com/owner/repo
+
+# 2. Import a private GitHub repo (token is used once to clone and never stored on server)
+skit import https://github.com/owner/private-repo --github-token "$GITHUB_TOKEN"
+
+# 3. Push/transfer an existing local Git folder on your laptop (keeps your existing `origin`, adds `skithus` remote, pushes all branches & tags)
+cd ~/Projects/my-existing-repo
+skit import .
 ```
 
 ---

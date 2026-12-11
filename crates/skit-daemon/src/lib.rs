@@ -36,6 +36,10 @@ pub fn build_router(state: AppState) -> Router {
             "/ui/new",
             get(ui::new_repo_form).post(ui::create_repo_from_form),
         )
+        .route(
+            "/ui/import",
+            get(ui::import_repo_form).post(ui::import_repo_from_form),
+        )
         .route("/ui/{owner}/{name}", get(ui::repo_overview))
         .route("/ui/{owner}/{name}/doc/{*path}", get(ui::repo_markdown_doc))
         .route("/auth/google/login", get(api::google_oidc_login))
@@ -49,6 +53,7 @@ pub fn build_router(state: AppState) -> Router {
             get(api::get_my_drive_backup).post(api::update_my_drive_backup),
         )
         .route("/api/v1/repos", get(api::list_repos).post(api::create_repo))
+        .route("/api/v1/repos/import", post(api::import_repo))
         .route("/api/v1/repos/{owner}/{name}", get(api::get_repo))
         .route(
             "/api/v1/repos/{owner}/{name}/petri",

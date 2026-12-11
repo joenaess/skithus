@@ -10,7 +10,8 @@ use serde::Deserialize;
 use skit_core::models::RepoVisibility;
 use skit_core::traits::auth::{AuthOutcome, AuthRequest};
 use skit_core::{
-    BareRepo, DEFAULT_LICENSE_SPDX, RepoStack, ScaffoldOptions, render_repo_scaffold, validate_slug,
+    BareRepo, DEFAULT_LICENSE_SPDX, RepoStack, ScaffoldOptions, audit_bare_repo,
+    derive_repo_name_from_url, render_repo_scaffold, validate_import_url, validate_slug,
 };
 
 use crate::state::{ApiError, AppState};
@@ -67,6 +68,7 @@ pub async fn dashboard(
         &format!(
             "<div class=\"bar\"><h1>SkitHus</h1>\
              <div><a class=\"btn-outline\" href=\"/ui/start\">Quick Start</a> {google_btn}\
+             <a class=\"btn-outline\" href=\"/ui/import\">Import GitHub</a> \
              <a class=\"btn\" href=\"/ui/new\">+ New Repo</a></div></div>\
              <p class=\"muted\">Drop your code, not your standards. Boring Git &amp; SQLite underneath.</p>\
              <h2>Repositories</h2>\
@@ -266,6 +268,154 @@ pub async fn create_repo_from_form(
     }
 
     Ok(Redirect::to(&format!("/ui/{}/{name}", subject.username)).into_response())
+}
+
+pub async fn import_repo_form(State(state): State<AppState>, headers: HeaderMap) -> Html<String> {
+    let signed_in_user = state
+        .authenticate_headers(&headers)
+        .await
+        .ok()
+        .map(|s| s.username);
+
+    let auth_field = if let Some(user) = signed_in_user {
+        format!(
+            "<p class=\"muted\">Signed in as <strong>{}</strong> — ready to import!</p>",
+            escape_html(&user)
+        )
+    } else {
+        "<label>SkitHus API token (or <a href=\"/auth/google/login\">Sign in with Google</a> first)<br/>\
+           <input name=\"token\" type=\"password\" required placeholder=\"skit_...\"/>\
+         </label>"
+            .to_string()
+    };
+
+    Html(page_shell(
+        "Import from GitHub — SkitHus",
+        &format!(
+            "<p><a href=\"/\">&larr; Back to outhouse</a></p>\
+             <h1>Import from GitHub (or any Git HTTPS URL)</h1>\
+             <p class=\"muted\">Pulls all branches and tags into SkitHus. Private repo tokens are used once for cloning and never stored.</p>\
+             <form method=\"post\" action=\"/ui/import\" class=\"stack\">\
+               <label>GitHub / Git HTTPS URL<br/>\
+                 <input name=\"source_url\" type=\"url\" required placeholder=\"https://github.com/owner/repo\"/>\
+               </label>\
+               <label>Repo name on SkitHus (optional — derived from URL if blank)<br/>\
+                 <input name=\"name\" placeholder=\"my-repo\" pattern=\"[a-z0-9][a-z0-9_-]*\"/>\
+               </label>\
+               <label>Short description (optional)<br/>\
+                 <input name=\"description\" placeholder=\"Imported from GitHub\"/>\
+               </label>\
+               <label>GitHub token (optional — only for private GitHub repos; never stored)<br/>\
+                 <input name=\"source_token\" type=\"password\" placeholder=\"ghp_... or github_pat_...\"/>\
+               </label>\
+               {auth_field}\
+               <button type=\"submit\" class=\"btn\">Import repo</button>\
+             </form>"
+        ),
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ImportRepoForm {
+    pub source_url: String,
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub source_token: Option<String>,
+    pub token: Option<String>,
+}
+
+pub async fn import_repo_from_form(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Form(form): Form<ImportRepoForm>,
+) -> Result<Response, ApiError> {
+    let subject = if let Some(tok) = form
+        .token
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        match state
+            .auth
+            .authenticate(&AuthRequest::BearerToken {
+                token: tok.to_string(),
+            })
+            .await?
+        {
+            AuthOutcome::Authenticated(s) => s,
+            AuthOutcome::Denied { reason } => return Err(ApiError::unauthorized(reason)),
+        }
+    } else {
+        state.authenticate_headers(&headers).await?
+    };
+
+    let source_url = form.source_url.trim().to_string();
+    validate_import_url(&source_url)?;
+
+    let repo_name = match form
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(custom) => {
+            validate_slug(custom)?;
+            custom.to_string()
+        }
+        None => derive_repo_name_from_url(&source_url)?,
+    };
+
+    let bare_path = state.bare_repo_path(&subject.username, &repo_name);
+    if bare_path.exists() {
+        return Err(ApiError::conflict(format!(
+            "repository '{}/{repo_name}' already exists",
+            subject.username
+        )));
+    }
+
+    let src_url_bg = source_url.clone();
+    let src_tok_bg = form
+        .source_token
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let bare_path_bg = bare_path.clone();
+    let (bare, default_branch) = tokio::task::spawn_blocking(move || {
+        BareRepo::import_from_url(&bare_path_bg, &src_url_bg, src_tok_bg.as_deref())
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("import worker panicked: {e}")))??;
+
+    let default_ref = format!("refs/heads/{default_branch}");
+    let detected_spdx = bare
+        .resolve_ref(&default_ref)?
+        .and_then(|_| audit_bare_repo(&bare, &default_ref, None).ok())
+        .and_then(|r| r.detected_license_spdx);
+
+    let description = form
+        .description
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| format!("Imported from {source_url}"), str::to_string);
+
+    {
+        let store = state
+            .store
+            .lock()
+            .map_err(|_| ApiError::internal("store lock poisoned"))?;
+        store.create_repository(
+            subject.user_id,
+            &repo_name,
+            &description,
+            &default_branch,
+            RepoVisibility::Tailnet,
+            detected_spdx.as_deref(),
+        )?;
+    }
+
+    Ok(Redirect::to(&format!("/ui/{}/{repo_name}", subject.username)).into_response())
 }
 
 pub async fn repo_overview(
