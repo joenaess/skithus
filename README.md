@@ -6,49 +6,135 @@ Lightweight, self-hosted, open-source (**`Apache-2.0`**) Git forge for code, exp
 
 ---
 
-## Want to Try It?
+## Want to Try Jonas's Hosted Instance? (Invite-Only)
 
-Our personal hosted instance runs on an invite-only basis (protected by Google OAuth allowlists, Tailscale Funnel, and strict CPU/memory/concurrency caps so nobody can overload the box).
+My personal hosted instance is **invite-only** (protected by Google OAuth allowlists, Tailscale Funnel, and strict CPU/memory/concurrency caps so nobody can overload the server).
 
-- **Want to test with your Google login?** Email **Jonas Lind** at **[jonas@hejai.se](mailto:jonas@hejai.se)** with the Google email you'd like to use — I have to add your address to the allowlist / OAuth test users before you can sign in.
-- **Or self-host your own instance** in ~5 minutes using [docs/getting-started.md](docs/getting-started.md).
+- **To request an account:** Email **Jonas Lind** at **[jonas@hejai.se](mailto:jonas@hejai.se)** with the Google email address you want to sign in with. I must add your email to the allowlist / OAuth test users before Google login will let you in.
+- Once added: sign in with Google → copy your `skit_...` token → either click **+ New Repo** right in the browser or install the `skit` CLI locally below.
 
 ---
 
-## Install `skit` CLI
+## Install `skit` CLI Locally (Works Alongside `git`)
 
-`skit` works **alongside** standard `git` (normal `git clone`, `git push`, `git pull`, and IDEs always work out of the box).
+`skit` **complements** `git` — it does **not** replace `git`. You still use standard `git clone`, `git push`, `git pull`, and your normal IDE/diff tools. `skit` handles SkitHus commands (`init`, `petri`, `nudge`, `weld`, `flush`, `bajs-check`, `deed`, `plunger`, `septiktank`).
+
+### Option A: Download Prebuilt Binary (No Rust Required — Linux `x86_64` / `aarch64`)
 
 ```bash
-# Build & install from GitHub (works on Linux x86_64, aarch64, and macOS)
+# Replace x86_64 with aarch64 on ARM64 machines (e.g. Raspberry Pi / GB10 / AWS Graviton)
+VER=v0.1.0
+ARCH=x86_64-unknown-linux-gnu
+curl -fsSLO "https://github.com/joenaess/skithus/releases/download/${VER}/skithus-${VER}-${ARCH}.tar.gz"
+curl -fsSLO "https://github.com/joenaess/skithus/releases/download/${VER}/skithus-${VER}-${ARCH}.tar.gz.sha256"
+sha256sum -c "skithus-${VER}-${ARCH}.tar.gz.sha256"
+
+mkdir -p ~/.local/bin
+tar -xzf "skithus-${VER}-${ARCH}.tar.gz" -C ~/.local/bin skit skitd
+chmod +x ~/.local/bin/skit ~/.local/bin/skitd
+skit --version
+```
+
+### Option B: Install Directly with Cargo (Linux / macOS)
+
+```bash
 cargo install --git https://github.com/joenaess/skithus skit-cli
+# Optional: also install the daemon (`skitd`) if you want to run a local server
+cargo install --git https://github.com/joenaess/skithus skit-daemon
 ```
 
-Prebuilt Linux (`x86_64` and `aarch64`) release binaries are also attached to [GitHub Releases](https://github.com/joenaess/skithus/releases).
+### Purely Local Repo Scaffolding (No Server Needed)
+
+Even without running `skitd`, `skit init` creates a ready-to-code Git repo with standard defaults (`Apache-2.0`, short `AGENTS.md` + `SKILLS.md`, per-module `AGENTS.md`, `uv`/`pixi`, `ruff`/`clippy`, and starter tests):
+
+```bash
+skit init my-project                     # Python default (uv + ruff + pytest)
+skit init my-lab --stack python-rust     # Hybrid Python + Rust (pixi + uv + cargo)
+skit init my-app --blank                 # Empty Git repo
+skit init my-app -i                      # 4-step interactive setup
+skit bajs-check --path ./my-project      # License & provenance audit
+```
 
 ---
 
-## Quick Start
+## Run Your Own Local Instance (Step-by-Step)
+
+You can run a complete local SkitHus server on `http://127.0.0.1:7470` in under 2 minutes — no Tailscale or Google OAuth required for local-only use.
+
+### Prerequisites
+- `git` (with `git-http-backend`, included in standard `git` packages on Linux/macOS)
+- Either the prebuilt binaries above **or** Rust `>= 1.85` (`rustup`) to build from source
+
+### Step 1: Get `skitd` and `skit`
+
+- **From prebuilt release:** Follow **Option A** above (installs both `skitd` and `skit` into `~/.local/bin`).
+- **Or clone from GitHub & build from source:**
+  ```bash
+  git clone https://github.com/joenaess/skithus.git
+  cd skithus
+  cargo build --release --workspace --bins
+  # Binaries are now at ./target/release/skitd and ./target/release/skit
+  # Optionally symlink into ~/.local/bin:
+  mkdir -p ~/.local/bin
+  ln -sf "$PWD/target/release/skitd" ~/.local/bin/skitd
+  ln -sf "$PWD/target/release/skit"  ~/.local/bin/skit
+  ```
+
+### Step 2: Start `skitd` Locally
 
 ```bash
-# Start a new local repo with standard defaults:
-#   - Apache-2.0 LICENSE + NOTICE
-#   - Token-saving hierarchical AGENTS.md + SKILLS.md + per-module AGENTS.md
-#   - uv + ruff + pytest (or pixi + cargo clippy/fmt for Rust / Python+Rust)
-skit init my-project
-
-# Hybrid Python + Rust (adds pixi.toml + Cargo.toml + pyproject.toml)
-skit init my-lab --stack python-rust
-
-# Start blank, or walk through 4 short prompts
-skit init my-project --blank
-skit init my-project -i
-
-# Create directly on your skitd server
-export SKITHUS_SERVER="https://<your-skithus-host>"
-export SKITHUS_TOKEN="<your-token>"
-skit init my-project
+# Uses isolated runtime data under ~/.local/share/skithus (never writes inside the source tree)
+skitd --bind 127.0.0.1:7470 --data-dir ~/.local/share/skithus
 ```
+
+Verify in a second terminal:
+```bash
+curl -fsS http://127.0.0.1:7470/healthz
+# -> {"service":"skitd","status":"ok","vibe":"septiktank operational"}
+```
+
+### Step 3: Create Your First Local Admin Account
+
+```bash
+curl -fsS -X POST http://127.0.0.1:7470/api/v1/bootstrap \
+  -H "Content-Type: application/json" \
+  -d '{"username":"alice","display_name":"Alice","password":"change-me-1234"}'
+```
+
+Copy the returned `skit_...` token and export it in your shell:
+```bash
+export SKITHUS_SERVER="http://127.0.0.1:7470"
+export SKITHUS_TOKEN="<paste-skit-token-here>"
+```
+
+*(Optional: invite a friend locally by minting an invite code via `POST /api/v1/invites` and letting them register via `POST /api/v1/register`.)*
+
+### Step 4: Create, Browse, Clone & Push Your First Repo
+
+```bash
+# Create via CLI (or open http://127.0.0.1:7470/ui/new in your browser)
+skit init my-first-repo
+
+# Clone with standard git (username + your skit_... token as password)
+git clone "http://alice:${SKITHUS_TOKEN}@127.0.0.1:7470/alice/my-first-repo.git"
+cd my-first-repo
+ls -la   # LICENSE, NOTICE, AGENTS.md, SKILLS.md, pyproject.toml, src/, tests/
+```
+
+Open **`http://127.0.0.1:7470`** in your browser to view the dashboard, rendered Markdown docs (`AGENTS.md`, `SKILLS.md`, `README.md`), `petri` experiments, `nudge` suggestions, and `deed` license status.
+
+### Step 5: Try Experiments (`petri`), License Checks & Atomic Backups
+
+```bash
+skit bajs-check --repo alice/my-first-repo
+skit petri create --repo alice/my-first-repo --slug exp-1 --title "First check"
+skit petri run --repo alice/my-first-repo --slug exp-1 -- /bin/sh -c "head -n 1 AGENTS.md"
+skit flush --petri exp-1 --dry-run --repo alice/my-first-repo
+skit septiktank snapshot
+```
+
+### Want Tailscale + Google OAuth + Automatic Google Drive Backups?
+See the full 5-minute deployment guide in [docs/getting-started.md](docs/getting-started.md) (includes `systemd` user units, daily `rclone` backup timer, Tailscale Serve/Funnel, and Kubernetes `batch/v1` Job runner setup).
 
 ---
 

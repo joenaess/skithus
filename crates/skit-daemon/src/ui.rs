@@ -91,18 +91,28 @@ pub async fn getting_started(State(state): State<AppState>) -> Html<String> {
         "Quick Start — SkitHus",
         &format!(
             "<p><a href=\"/\">&larr; Back to outhouse</a></p>\
-             <h1>30-Second Quick Start</h1>\
+             <h1>Quick Start</h1>\
+             <p><strong>Need an account on this hosted instance?</strong> This server is invite-only — \
+             email <a href=\"mailto:jonas@hejai.se\"><strong>jonas@hejai.se</strong></a> with your Google email \
+             so Jonas can add you before you sign in.</p>\
              <ol>\
-               <li><strong>Get your account &amp; automatic Drive backup</strong><br/>\
-                   Sign in with your invited Google account. \
-                   SkitHus asks only for <code>drive.file</code> so atomic snapshots back up to your own <code>SkitHus-Backups</code> Drive folder — never touching your other files.\
+               <li><strong>Sign in with Google &amp; enable Drive backup</strong><br/>\
+                   Sign in with your invited Google account. SkitHus asks only for <code>drive.file</code> so atomic snapshots back up to your own <code>SkitHus-Backups</code> folder — never touching your other Drive files.\
                    {google_link}</li>\
-               <li><strong>Kick off your first repo</strong><br/>\
-                   Click <a href=\"/ui/new\"><strong>+ New Repo</strong></a> (standard default gives <code>Apache-2.0</code>, short <code>AGENTS.md</code> + <code>SKILLS.md</code>, <code>uv</code>/<code>pixi</code>, <code>ruff</code>, and tests — or pick <em>Blank</em>), or run:\
-                   <pre>skit init my-first-repo --server {u} --token &lt;your-token&gt;</pre></li>\
-               <li><strong>Clone &amp; push normally</strong>\
+               <li><strong>Start your first repo (browser or local <code>skit</code> CLI)</strong><br/>\
+                   Click <a href=\"/ui/new\"><strong>+ New Repo</strong></a> (standard default gives <code>Apache-2.0</code>, short <code>AGENTS.md</code> + <code>SKILLS.md</code>, <code>uv</code>/<code>pixi</code>, <code>ruff</code>, and tests — or pick <em>Blank</em>).<br/>\
+                   Or install the optional <code>skit</code> CLI locally (works alongside normal <code>git</code>):\
+                   <pre>cargo install --git https://github.com/joenaess/skithus skit-cli\n\
+export SKITHUS_SERVER=\"{u}\"\n\
+export SKITHUS_TOKEN=\"&lt;your-token&gt;\"\n\
+skit init my-first-repo</pre>\
+                   <em>No Rust installed?</em> Grab a prebuilt Linux binary from \
+                   <a href=\"https://github.com/joenaess/skithus/releases\">GitHub Releases</a>.</li>\
+               <li><strong>Clone &amp; push with standard <code>git</code></strong>\
                    <pre>git clone {u}/&lt;you&gt;/my-first-repo.git</pre></li>\
-             </ol>",
+             </ol>\
+             <p class=\"muted\">Want to run your own local SkitHus server instead? Follow the step-by-step guide in the \
+             <a href=\"https://github.com/joenaess/skithus#run-your-own-local-instance-step-by-step\">README on GitHub</a>.</p>",
             u = escape_html(public_url)
         ),
     ))

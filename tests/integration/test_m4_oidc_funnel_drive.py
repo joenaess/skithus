@@ -142,10 +142,12 @@ def test_google_oidc_login_hejai_allowlist_drive_backup_and_funnel_gate(tmp_path
         assert "Sign in with Google" in gate.text
         assert "Invited members only" in gate.text
 
-        # 2. Brief Quick Start page is accessible
+        # 2. Brief Quick Start page is accessible and explains invite + local install
         start = httpx.get(f"{url}/ui/start", timeout=5.0)
         assert start.status_code == 200
-        assert "30-Second Quick Start" in start.text
+        assert "Quick Start" in start.text
+        assert "jonas@hejai.se" in start.text
+        assert "cargo install" in start.text
         assert "SkitHus-Backups" in start.text
 
         # 3. /auth/google/login redirects with drive.file scope, hd=hejai.se, and CSRF state
