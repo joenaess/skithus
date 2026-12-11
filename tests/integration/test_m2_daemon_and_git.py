@@ -220,7 +220,8 @@ def test_full_forge_lifecycle_auth_git_http_petri_nudge_weld_flush_and_ui(tmp_pa
         )
         assert reg_again.status_code == 401
 
-        # 4. Create a hybrid python-rust repo via `skit init --server`
+        # 4. Create a hybrid python-rust repo via `skit init --server` (auto-clones into --dir)
+        auto_clone_dir = tmp_path / "auto-cloned"
         init_proc = subprocess.run(
             [
                 str(skit),
@@ -230,6 +231,8 @@ def test_full_forge_lifecycle_auth_git_http_petri_nudge_weld_flush_and_ui(tmp_pa
                 "python-rust",
                 "--description",
                 "Hybrid ML lab",
+                "--dir",
+                str(auto_clone_dir),
                 "--server",
                 base_url,
                 "--token",
@@ -244,6 +247,10 @@ def test_full_forge_lifecycle_auth_git_http_petri_nudge_weld_flush_and_ui(tmp_pa
         assert created["owner"] == "jonas"
         assert created["repository"]["license_spdx"] == "Apache-2.0"
         assert created["scaffold_files_count"] >= 20
+        assert created["local_dir"] == str(auto_clone_dir)
+        assert (auto_clone_dir / ".git").is_dir()
+        assert (auto_clone_dir / "AGENTS.md").is_file()
+        assert (auto_clone_dir / "SKILLS.md").is_file()
         clone_path = created["clone_path"]
 
         # 5. Unauthenticated `git clone` must fail

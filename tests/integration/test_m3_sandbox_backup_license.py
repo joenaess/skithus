@@ -81,7 +81,7 @@ def test_sandbox_harness_bajs_check_plunger_and_septiktank_full_restore(tmp_path
         assert boot.status_code == 201
         token = boot.json()["token"]
 
-        # Create a standard repo + a blank repo via /ui/new
+        # Create a standard repo (--no-clone) + a blank repo via /ui/new
         init_res = subprocess.run(
             [
                 str(skit),
@@ -89,6 +89,7 @@ def test_sandbox_harness_bajs_check_plunger_and_septiktank_full_restore(tmp_path
                 "m3-lab",
                 "--stack",
                 "python",
+                "--no-clone",
                 "--server",
                 base_url,
                 "--token",

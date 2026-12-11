@@ -23,7 +23,7 @@ My personal hosted instance is **invite-only** (protected by Google OAuth allowl
 
 ```bash
 # Replace x86_64 with aarch64 on ARM64 machines (e.g. Raspberry Pi / GB10 / AWS Graviton)
-VER=v0.1.0
+VER=v0.1.1
 ARCH=x86_64-unknown-linux-gnu
 curl -fsSLO "https://github.com/joenaess/skithus/releases/download/${VER}/skithus-${VER}-${ARCH}.tar.gz"
 curl -fsSLO "https://github.com/joenaess/skithus/releases/download/${VER}/skithus-${VER}-${ARCH}.tar.gz.sha256"
@@ -112,11 +112,8 @@ export SKITHUS_TOKEN="<paste-skit-token-here>"
 ### Step 4: Create, Browse, Clone & Push Your First Repo
 
 ```bash
-# Create via CLI (or open http://127.0.0.1:7470/ui/new in your browser)
+# Create on your skitd server AND automatically clone into ./my-first-repo (use --no-clone for remote-only)
 skit init my-first-repo
-
-# Clone with standard git (username + your skit_... token as password)
-git clone "http://alice:${SKITHUS_TOKEN}@127.0.0.1:7470/alice/my-first-repo.git"
 cd my-first-repo
 ls -la   # LICENSE, NOTICE, AGENTS.md, SKILLS.md, pyproject.toml, src/, tests/
 ```

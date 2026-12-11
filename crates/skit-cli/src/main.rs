@@ -37,6 +37,10 @@ struct InitArgs {
     #[arg(long, default_value_t = false)]
     blank: bool,
 
+    /// Skip automatic local `git clone` when creating a remote repo with --server
+    #[arg(long, default_value_t = false)]
+    no_clone: bool,
+
     /// Run short step-by-step setup prompts (default vs blank, stack, pixi, license)
     #[arg(short, long, default_value_t = false)]
     interactive: bool,
@@ -392,7 +396,8 @@ async fn handle_init(mut args: InitArgs) -> Result<()> {
         let tok = args
             .token
             .context("--token (or SKITHUS_TOKEN) is required when using --server")?;
-        let url = format!("{}/api/v1/repos", server_url.trim_end_matches('/'));
+        let base_url = server_url.trim_end_matches('/');
+        let url = format!("{base_url}/api/v1/repos");
         let payload = json!({
             "name": args.name,
             "description": args.description,
@@ -401,7 +406,19 @@ async fn handle_init(mut args: InitArgs) -> Result<()> {
             "include_pixi": include_pixi,
             "seed_scaffold": !args.blank
         });
-        let resp = post_json(&url, &tok, &payload).await?;
+        let mut resp = post_json(&url, &tok, &payload).await?;
+        if !args.no_clone {
+            let target_dir = args.dir.unwrap_or_else(|| PathBuf::from(&args.name));
+            auto_clone_remote_repo(
+                base_url,
+                &tok,
+                &args.owner,
+                &args.name,
+                &target_dir,
+                &mut resp,
+            )?;
+        }
+
         println!("{}", serde_json::to_string_pretty(&resp)?);
         return Ok(());
     }
@@ -703,6 +720,57 @@ fn handle_k8s_preview(args: K8sPreviewArgs) -> Result<()> {
     });
     println!("{}", serde_json::to_string_pretty(&output)?);
     Ok(())
+}
+
+fn auto_clone_remote_repo(
+    base_url: &str,
+    token: &str,
+    fallback_owner: &str,
+    repo_name: &str,
+    target_dir: &std::path::Path,
+    resp: &mut Value,
+) -> Result<()> {
+    let owner = resp["owner"].as_str().unwrap_or(fallback_owner).to_string();
+    let clone_path = resp["clone_path"].as_str().unwrap_or("").to_string();
+    if clone_path.is_empty() {
+        return Ok(());
+    }
+    let clone_url = build_authed_clone_url(base_url, &owner, token, &clone_path)?;
+    let status = Command::new("git")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .args(["clone", "--quiet", &clone_url])
+        .arg(target_dir)
+        .status()
+        .context("failed to invoke git clone")?;
+    if !status.success() {
+        bail!(
+            "remote repo '{owner}/{repo_name}' was created, but local `git clone` into {} failed",
+            target_dir.display()
+        );
+    }
+    if let Some(obj) = resp.as_object_mut() {
+        obj.insert(
+            "local_dir".to_string(),
+            Value::String(target_dir.display().to_string()),
+        );
+    }
+    eprintln!(
+        "Created {owner}/{repo_name} on server and cloned into {}",
+        target_dir.display()
+    );
+    Ok(())
+}
+
+fn build_authed_clone_url(
+    base_url: &str,
+    username: &str,
+    token: &str,
+    clone_path: &str,
+) -> Result<String> {
+    let Some((scheme, rest)) = base_url.split_once("://") else {
+        bail!("invalid server URL '{base_url}'; expected http:// or https://");
+    };
+    Ok(format!("{scheme}://{username}:{token}@{rest}{clone_path}"))
 }
 
 fn split_repo(repo: &str) -> Result<(&str, &str)> {
