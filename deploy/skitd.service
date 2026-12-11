@@ -1,0 +1,15 @@
+[Unit]
+Description=SkitHus Git Forge Daemon (Jonas Lind / HejAI AB)
+After=network-online.target tailscaled.service
+
+[Service]
+Type=simple
+EnvironmentFile=%h/.config/skithus/skitd.env
+ExecStart=%h/Projects/skithus/target/release/skitd
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=default.target

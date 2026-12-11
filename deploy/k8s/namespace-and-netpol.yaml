@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: skithus-runners
+  labels:
+    app.kubernetes.io/managed-by: skithus
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: skithus-runner-deny-all
+  namespace: skithus-runners
+spec:
+  podSelector:
+    matchLabels:
+      skithus.io/network-policy: deny-egress
+  policyTypes:
+    - Ingress
+    - Egress

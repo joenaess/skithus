@@ -1,0 +1,30 @@
+# Rust build artifacts
+/target/
+**/*.rs.bk
+
+# Python / uv / pytest / ruff
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Pixi local environment
+.pixi/
+
+# Local runtime state & secrets (never commit mutable state or credentials)
+.env
+.env.*
+!.env.example
+*.db
+*.db-wal
+*.db-shm
+/var/
+/data/
+/tmp/
+*.bundle
+
+# Editor & OS files
+.DS_Store
+*.swp
+*~

@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily SkitHus Septiktank Atomic Backup Timer
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

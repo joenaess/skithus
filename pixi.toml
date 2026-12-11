@@ -1,0 +1,20 @@
+[workspace]
+name = "skithus"
+version = "0.1.0"
+description = "Self-hosted Git code, experiment, suggestion, and license-tracking forge"
+channels = ["conda-forge"]
+platforms = ["linux-aarch64", "linux-64"]
+
+[dependencies]
+rclone = ">=1.67"
+
+[tasks]
+# Respect active GB10 workloads by capping Cargo build jobs
+fmt = "PATH=$HOME/.cargo/bin:$PATH cargo fmt --all -- --check"
+fmt-fix = "PATH=$HOME/.cargo/bin:$PATH cargo fmt --all"
+build = "CARGO_BUILD_JOBS=4 PATH=$HOME/.cargo/bin:$PATH cargo build --workspace --bins"
+clippy = "CARGO_BUILD_JOBS=4 PATH=$HOME/.cargo/bin:$PATH cargo clippy --workspace --all-targets -- -D warnings"
+test-rust = "CARGO_BUILD_JOBS=4 PATH=$HOME/.cargo/bin:$PATH cargo test --workspace"
+lint-py = "uv run ruff check tests && uv run ruff format --check tests"
+test-py = { cmd = "uv run pytest -v tests/integration", depends-on = ["build"] }
+check-all = { depends-on = ["fmt", "clippy", "test-rust", "lint-py", "test-py"] }

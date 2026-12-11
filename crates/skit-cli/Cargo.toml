@@ -1,0 +1,24 @@
+[package]
+name = "skit-cli"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "skit CLI for SkitHus Git forge"
+
+[[bin]]
+name = "skit"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+reqwest.workspace = true
+serde_json.workspace = true
+skit-core = { path = "../skit-core" }
+tokio.workspace = true

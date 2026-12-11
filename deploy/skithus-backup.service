@@ -1,0 +1,9 @@
+[Unit]
+Description=SkitHus Atomic Septiktank Backup (VACUUM INTO + git bundle + rclone)
+After=skitd.service
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/Projects/skithus/.pixi/envs/default/bin:/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=%h/.config/skithus/skitd.env
+ExecStart=%h/Projects/skithus/target/release/skit septiktank snapshot --target-kind rclone --destination gdrive:SkitHus-Backups --server http://127.0.0.1:7470
