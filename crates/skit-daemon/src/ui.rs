@@ -3,7 +3,7 @@ use std::str::FromStr;
 
 use axum::Form;
 use axum::extract::{Path, State};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use pulldown_cmark::{Options, Parser, html};
 use serde::Deserialize;
@@ -15,6 +15,20 @@ use skit_core::{
 };
 
 use crate::state::{ApiError, AppState};
+
+const LOGO_PNG_BYTES: &[u8] = include_bytes!("../../../skithus_logo.png");
+
+pub async fn logo_png() -> Response {
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "image/png"),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        LOGO_PNG_BYTES,
+    )
+        .into_response()
+}
 
 pub async fn dashboard(
     State(state): State<AppState>,
@@ -66,7 +80,7 @@ pub async fn dashboard(
     Ok(Html(page_shell(
         "SkitHus",
         &format!(
-            "<div class=\"bar\"><h1>SkitHus</h1>\
+            "<div class=\"bar\"><a class=\"brand\" href=\"/\"><img class=\"logo\" src=\"/assets/logo.png\" alt=\"SkitHus\"/><h1>SkitHus</h1></a>\
              <div><a class=\"btn-outline\" href=\"/ui/start\">Quick Start</a> {google_btn}\
              <a class=\"btn-outline\" href=\"/ui/import\">Import GitHub</a> \
              <a class=\"btn\" href=\"/ui/new\">+ New Repo</a></div></div>\
@@ -129,10 +143,13 @@ fn funnel_login_gate(oidc_enabled: bool) -> String {
     page_shell(
         "Sign In — SkitHus",
         &format!(
-            "<h1>SkitHus</h1>\
+            "<div class=\"gate\">\
+             <img class=\"logo-lg\" src=\"/assets/logo.png\" alt=\"SkitHus logo\"/>\
+             <h1>SkitHus</h1>\
              <p class=\"muted\">Private outhouse forge by Jonas Lind &amp; HejAI AB. Invited members only.</p>\
              {action}\
-             <p><a href=\"/ui/start\">Quick Start &rarr;</a></p>"
+             <p><a href=\"/ui/start\">Quick Start &rarr;</a></p>\
+             </div>"
         ),
     )
 }
@@ -589,10 +606,16 @@ fn page_shell(title: &str, body: &str) -> String {
         "<!doctype html>\
          <html lang=\"en\">\
          <head><meta charset=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"/>\
+         <link rel=\"icon\" type=\"image/png\" href=\"/assets/logo.png\"/>\
          <title>{t}</title>\
          <style>\
          body{{font-family:ui-sans-serif,system-ui,sans-serif;max-width:52rem;margin:2rem auto;padding:0 1rem;line-height:1.55;color:#111;background:#fff}}\
-         .bar{{display:flex;align-items:center;justify-content:space-between;border-bottom:2px solid #111;padding-bottom:.5rem}}\
+         .bar{{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;border-bottom:2px solid #111;padding-bottom:.6rem}}\
+         .brand{{display:inline-flex;align-items:center;gap:.65rem;text-decoration:none;color:#111}}\
+         .brand h1{{margin:0}}\
+         .logo{{width:44px;height:44px;object-fit:contain;border-radius:6px}}\
+         .logo-lg{{width:128px;height:128px;object-fit:contain;border-radius:12px}}\
+         .gate{{margin-top:1.5rem}}\
          .muted{{color:#555}}\
          .btn{{display:inline-block;padding:.4rem .8rem;border:1.5px solid #111;background:#111;color:#fff;text-decoration:none;font:inherit;cursor:pointer}}\
          .btn:hover{{background:#333}}\

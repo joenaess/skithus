@@ -136,11 +136,17 @@ def running_funnel_skitd(data_dir: Path, oidc_base: str) -> Iterator[str]:
 
 def test_google_oidc_login_hejai_allowlist_drive_backup_and_funnel_gate(tmp_path: Path) -> None:
     with mock_google_oidc() as oidc_base, running_funnel_skitd(tmp_path / "data", oidc_base) as url:
-        # 1. Public Funnel UI gate hides repo list until authenticated
+        # 1. Public Funnel UI gate hides repo list until authenticated & serves logo.png
         gate = httpx.get(f"{url}/", timeout=5.0)
         assert gate.status_code == 200
         assert "Sign in with Google" in gate.text
         assert "Invited members only" in gate.text
+        assert "/assets/logo.png" in gate.text
+
+        logo = httpx.get(f"{url}/assets/logo.png", timeout=5.0)
+        assert logo.status_code == 200
+        assert logo.headers["content-type"] == "image/png"
+        assert logo.content.startswith(b"\x89PNG\r\n\x1a\n")
 
         # 2. Brief Quick Start page is accessible and explains invite + local install
         start = httpx.get(f"{url}/ui/start", timeout=5.0)

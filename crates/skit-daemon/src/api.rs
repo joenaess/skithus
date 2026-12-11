@@ -1068,10 +1068,11 @@ pub async fn google_oidc_callback(
     };
 
     let html = Html(format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"/><title>Welcome — SkitHus</title>\
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"/><link rel=\"icon\" type=\"image/png\" href=\"/assets/logo.png\"/><title>Welcome — SkitHus</title>\
          <style>body{{font-family:ui-sans-serif,system-ui,sans-serif;max-width:48rem;margin:2rem auto;padding:0 1rem;line-height:1.55;color:#111}}\
          code,pre{{font-family:ui-monospace,monospace;background:#f4f4f5;padding:.15rem .35rem}}pre{{padding:.8rem;overflow-x:auto}}\
          .btn{{display:inline-block;padding:.5rem 1rem;background:#111;color:#fff;text-decoration:none}}</style></head><body>\
+         <p><img src=\"/assets/logo.png\" alt=\"SkitHus logo\" style=\"width:72px;height:72px;border-radius:8px\"/></p>\
          <h1>Welcome, {}!</h1>\
          <p>Signed in via Google as <code>{}</code> (username: <strong>{}</strong>).</p>\
          <p><strong>Google Drive backup:</strong> {drive_status}</p>\

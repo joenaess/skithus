@@ -30,6 +30,7 @@ pub fn bootstrap(config: &SkitConfig) -> Result<Store> {
 pub fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/healthz", get(api::healthz))
+        .route("/assets/logo.png", get(ui::logo_png))
         .route("/", get(ui::dashboard))
         .route("/ui/start", get(ui::getting_started))
         .route(

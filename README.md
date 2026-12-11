@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="skithus_logo.png" alt="SkitHus logo" width="180" />
+</p>
+
 # SkitHus
 
 Lightweight, self-hosted, open-source (**`Apache-2.0`**) Git forge for code, experiments (`petri`), suggestions (`nudge`), license/provenance checks (`bajs-check` / `deed`), and atomic off-site backups (`septiktank`) — written in **Rust** by **Jonas Lind** and **HejAI AB** (Sweden).
